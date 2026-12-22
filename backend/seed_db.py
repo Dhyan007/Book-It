@@ -5,7 +5,8 @@ import os
 from pathlib import Path
 from sqlalchemy.orm import Session
 from app.db.session import engine, SessionLocal, Base
-from app.models.models import Building, Room, Equipment, RoomEquipment, User, Timetable, Booking, BookingHold, EventRequest
+from app.core.security import get_password_hash
+from app.models.models import Building, Room, Equipment, RoomEquipment, User, Role, UserRole, Timetable, Booking, BookingHold, EventRequest, Amenity
 
 # Load .env
 env_path = Path(__file__).resolve().parent.parent / ".env"
@@ -14,14 +15,19 @@ load_dotenv(dotenv_path=env_path)
 from datetime import datetime, date, timedelta
 
 def import_timetable_csv(db: Session):
-    csv_path = Path(__file__).resolve().parent.parent.parent / "room_timetable_monday_friday.csv"
+    candidates = [
+        Path(__file__).resolve().parent / "room_timetable_monday_friday.csv",
+        Path(__file__).resolve().parent.parent / "room_timetable_monday_friday.csv",
+        Path(__file__).resolve().parent.parent.parent / "room_timetable_monday_friday.csv",
+    ]
+    csv_path = next((p for p in candidates if p.exists()), candidates[1])
     if not csv_path.exists():
         print(f"CSV file not found at {csv_path}")
         return
 
-    # Define semester dates for the dataset
-    semester_start = datetime(2026, 1, 1)
-    semester_end = datetime(2026, 12, 31)
+    # Define semester dates for the dataset (cover multi-year range so live bookings match)
+    semester_start = datetime(2025, 1, 1)
+    semester_end = datetime(2030, 12, 31)
 
     # Exact timings for the 11 slots
     slot_timings = {
@@ -91,17 +97,37 @@ def seed_data():
         db.add_all(buildings)
         db.commit()
 
-        # 0. Create a Default User (Crucial for bypassing login and booking)
+        # 0. Create Roles & Default Users
+        admin_role = Role(name="ADMIN")
+        faculty_role = Role(name="FACULTY")
+        student_role = Role(name="STUDENT")
+        db.add_all([admin_role, faculty_role, student_role])
+        db.commit()
+
+        admin_password = os.getenv("SEED_ADMIN_PASSWORD", "admin123")
         default_user = User(
             username="admin",
             email="admin@college.edu",
-            hashed_password="hashed_password_here",
+            hashed_password=get_password_hash(admin_password),
             full_name="Admin User",
             is_active=True
         )
-        db.add(default_user)
+        student_user = User(
+            username="student",
+            email="student@college.edu",
+            hashed_password=get_password_hash(os.getenv("SEED_STUDENT_PASSWORD", "student123")),
+            full_name="Demo Student",
+            is_active=True
+        )
+        db.add_all([default_user, student_user])
         db.commit()
-        print(f"Default user created with ID: {default_user.id}")
+        db.add_all([
+            UserRole(user_id=default_user.id, role_id=admin_role.id),
+            UserRole(user_id=default_user.id, role_id=faculty_role.id),
+            UserRole(user_id=student_user.id, role_id=student_role.id),
+        ])
+        db.commit()
+        print(f"Default users created: admin / {admin_password} and student / student123")
 
         # 2. Create Equipment
         equipment_list = [
@@ -142,7 +168,17 @@ def seed_data():
                 if random.random() > 0.9: db.add(RoomEquipment(room_id=room.id, equipment_id=equipment_list[3].id))
         db.commit()
 
-        # 5. Import the official timetable CSV
+        # 5. Seed sample Amenities
+        sample_amenities = [
+            Amenity(name="4K Laser Projector Kit", category="AV Equipment", description="Portable projector with HDMI & wireless receiver", resource_kind="EQUIPMENT", quantity=5, location="Media Desk - MAB", requires_approval=False),
+            Amenity(name="Wireless Lapel Mic Set", category="AV Equipment", description="Dual-channel UHF wireless microphone kit", resource_kind="EQUIPMENT", quantity=8, location="Media Desk - MAB", requires_approval=False),
+            Amenity(name="Robotics & Prototyping Lab", category="Labs", description="3D printers, soldering stations, and oscilloscopes", resource_kind="SPACE", quantity=1, capacity=25, location="ENG-204", requires_approval=True),
+            Amenity(name="Podcast & Recording Studio", category="Studios", description="Sound-treated booth with 4 XLR mics and mixer", resource_kind="SPACE", quantity=1, capacity=6, location="ART-108", requires_approval=True),
+        ]
+        db.add_all(sample_amenities)
+        db.commit()
+
+        # 6. Import the official timetable CSV
         import_timetable_csv(db)
 
         print(f"Successfully seeded the database with {len(all_rooms)} rooms and timetable!")

@@ -1,15 +1,27 @@
+import os
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Depends
 from fastapi.middleware.cors import CORSMiddleware
 from app.api import auth, resources, bookings, events, analytics, allocation, buildings, amenities
 from app.core.websocket import manager
 from app.api.deps import get_current_user
+from app.db.session import engine, Base
+from app.models import models  # noqa: F401 - ensure all tables are registered
 
 app = FastAPI(title="Intelligent Campus Room Allocation System")
 
+
+@app.on_event("startup")
+def on_startup():
+    Base.metadata.create_all(bind=engine)
+
+
+raw_origins = os.getenv("CORS_ORIGINS", "*")
+cors_origins = [o.strip() for o in raw_origins.split(",") if o.strip()]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
+    allow_origins=cors_origins,
+    allow_credentials=cors_origins != ["*"],
     allow_methods=["*"],
     allow_headers=["*"],
 )
